@@ -1,0 +1,58 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+import { indexedDB } from 'fake-indexeddb';
+const { window } = parseHTML(fs.readFileSync(new URL('../index.html', import.meta.url),'utf8'));
+const { document, Event } = window;
+Object.assign(globalThis,{ window, document, indexedDB });
+Object.defineProperty(globalThis,'navigator',{value:{onLine:false},configurable:true});
+const memory=new Map();globalThis.localStorage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,String(v)),removeItem:k=>memory.delete(k)};
+let hash='';globalThis.location={get hash(){return hash},set hash(v){hash=v;setTimeout(()=>window.dispatchEvent(new Event('hashchange')),0)}};
+window.scrollTo=()=>{};window.matchMedia=()=>({matches:false});
+globalThis.confirm=()=>true;
+Object.defineProperty(window.HTMLSelectElement.prototype,'value',{get(){return (()=>{const o=this.querySelector('option[selected]')??this.querySelector('option');return o?.getAttribute('value')??o?.textContent??''})()},set(v){for(const o of this.querySelectorAll('option')){if((o.getAttribute('value')??o.textContent)===v)o.setAttribute('selected','');else o.removeAttribute('selected')}}});
+const dialog=document.getElementById('entry-dialog');
+dialog.showModal=()=>dialog.setAttribute('open','');dialog.close=()=>{dialog.removeAttribute('open');dialog.dispatchEvent(new Event('close'))};
+document.getElementById('entry-form').reset=()=>{for(const e of document.querySelectorAll('#entry-form input, #entry-form textarea, #entry-form select'))e.value=''};
+const wait=()=>new Promise(r=>setTimeout(r,50));
+const click=async sel=>{const n=typeof sel==='string'?document.querySelector(sel):sel;assert.ok(n,'Missing '+sel);n.dispatchEvent(new Event('click',{bubbles:true}));await wait()};
+const fill=(id,value)=>document.getElementById(id).value=value;
+const submit=async()=>{document.getElementById('entry-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await wait();};
+const notes=await import('../js/note.js');const store=await import('../js/store.js');
+await import('../js/app.js');await wait();
+let passed=0;const check=(name,condition)=>{assert.ok(condition,name);passed++;console.log('PASS '+name)};
+await click('#view-home [data-add="task"]');fill('entry-text','Launch report');fill('entry-priority','P0');fill('entry-deadline','2026-12-10');fill('entry-workday','2026-12-08');await submit();
+check('direct task persisted offline',(await store.listNotes()).length===1);
+check('task view shows priority and dates',document.querySelector('#tasks-groups').textContent.includes('P0')&&document.querySelector('#tasks-groups').textContent.includes('2026-12-08'));
+check('direct task not queued for AI',document.getElementById('batch-btn').hidden);
+await click('#tasks-groups [data-task-action="subtask"]');fill('entry-text','Gather sources');fill('entry-priority','P1');await submit();
+check('subtask persisted with parent',notes.extractTasks((await store.listNotes())[0].doc)[1].parentText==='Launch report');
+check('subtask rendered indented',document.querySelectorAll('#tasks-groups .task-row')[1].getAttribute('style').includes('--depth:1'));
+await click('#tasks-groups [data-task-action="edit"]');fill('entry-text','Launch edited report');fill('entry-priority','P2');fill('entry-deadline','');await submit();
+let record=(await store.listNotes())[0];
+check('editing preserves child, updates priority, clears deadline',notes.extractTasks(record.doc).length===2&&notes.extractTasks(record.doc)[0].priority==='P2'&&!notes.extractTasks(record.doc)[0].deadline);
+await click('#tasks-groups [data-task-action="archive"]');
+check('archive removes subtree from open view',!document.querySelector('#tasks-groups .task-row'));
+check('archive bucket renders two tasks',document.querySelectorAll('#tasks-archived .task-row').length===2);
+await click('#tasks-archived [data-task-action="restore"]');
+check('restoring parent restores children',document.querySelectorAll('#tasks-groups .task-row').length===2);
+await click('#tasks-groups [data-task-action="delete"]');check('deleting removes subtree',notes.extractTasks((await store.listNotes())[0].doc).length===0);
+await click('#toast-action');check('delete undo restores subtree',notes.extractTasks((await store.listNotes())[0].doc).length===2);
+await click('#view-home [data-add="note"]');fill('entry-text','Keep this reference\nSecond line');await submit();
+check('direct note shown in Notes view',document.getElementById('notes-groups').textContent.includes('Keep this reference'));
+check('note direct marker not displayed',!document.getElementById('notes-groups').textContent.includes('brain-dump:direct'));
+check('direct note is not an AI backlog item',document.getElementById('batch-btn').hidden);
+// Cancel leaves storage unchanged.
+await click('#view-notes [data-add="note"]');fill('entry-text','Unsaved');await click('#entry-cancel');
+check('cancel does not create an entry',(await store.listNotes()).length===2);
+// Complete a parent without hiding its still-open child.
+await click('#nav-tasks');const box=document.querySelector('#tasks-groups input[type=checkbox]');box.dispatchEvent(new Event('change',{bubbles:true}));await wait();
+check('completion moves parent into Done only',document.querySelectorAll('#tasks-done .task-row').length===1&&document.querySelectorAll('#tasks-groups .task-row').length===1);
+check('remaining child retains parent context',document.querySelector('#tasks-groups .task-parent').textContent.includes('Launch edited report'));
+// Date validation is also enforced at model level in environments without HTML validation.
+await click('#tasks-groups [data-task-action="edit"]');fill('entry-deadline','2026-02-30');await submit();
+check('invalid date keeps editor open with error',dialog.hasAttribute('open')&&!document.getElementById('entry-error').hidden);await click('#entry-cancel');
+// Reload module state and IndexedDB records are exercised by directly reading store again.
+check('all saved task metadata survives store reads',notes.extractTasks((await store.listNotes()).find(n=>notes.extractTasks(n.doc).length).doc)[0].workday==='2026-12-08');
+console.log('Completed '+passed+' DOM/IndexedDB integration checks (not a visual browser test).');
+process.exit(0);

@@ -143,3 +143,23 @@ list rows stay distinguishable without lengthening every title.
 - No sync: each browser profile is its own dataset (deliberate, for now).
 - In reference-notes mode, search matches the note text only. Switch to **Raw
 dumps** to search the original words.
+
+
+## Task planning and direct capture — implemented
+
+- Add task and Add note are available on Home and in their respective views.
+  Direct entries work offline, need no AI key, and never enter the processing queue.
+- Task menus support editing, adding nested subtasks, archive/restore and confirmed
+  deletion. Archive and delete include descendants and offer a guarded Undo.
+- Optional priority flags: P0, P1, P2, Later (plus unflagged for existing tasks).
+  Later uses the existing maybe-later state and remains outside the open count.
+- Deadline is the due date; working day is a separate scheduled work date. Both
+  are optional date-only values. Past deadlines are highlighted for active tasks.
+- Subtasks use two-space indentation. Parent context stays visible across open
+  and done buckets; completion is independent rather than cascading.
+- Task attributes live in trailing `<!-- task:{...} -->` comments. Archive state
+  persists in Markdown and survives ZIP import/export without schema migration.
+- The default prompt detects parent/step relationships without inventing tasks.
+  Normalization retains nesting. Existing custom prompts remain user-controlled.
+- Raw dump checklists are read-only in the UI. Re-processing requires a warning
+  confirmation because it replaces extracted task edits and their metadata.

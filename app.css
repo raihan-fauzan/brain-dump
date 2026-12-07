@@ -692,3 +692,33 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
   .note-actions { width: 100%; }
   .note-actions button { flex: 1; }
 }
+
+/* Direct capture and portable task planning. */
+.view-heading, .quick-add { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:4px 0 18px; }
+.view-heading h1 { margin:0; font-size:26px; letter-spacing:-.02em; }
+.quick-add { justify-content:flex-start; margin-top:12px; }
+.task-row { padding-left:calc(var(--depth, 0) * 16px); }
+.task-content { flex:1; min-width:0; overflow-wrap:anywhere; }
+.task-content .task-text { display:block; }
+.task-parent { display:block; color:var(--ink-soft); font-size:11px; }
+.task-meta { display:flex; flex-wrap:wrap; gap:6px 12px; font-size:11px; color:var(--ink-soft); margin-top:5px; }
+.priority { font-weight:700; padding:0 5px; border:1px solid var(--line); border-radius:4px; }
+.priority-p0, .overdue { color:var(--danger); }
+.priority-p1 { color:var(--accent); }
+.priority-p2 { color:var(--ok); }
+.archived .task-text { color:var(--ink-soft); }
+.task-menu { position:relative; align-self:flex-start; flex:0 0 auto; white-space:normal; }
+.task-menu summary { list-style:none; cursor:pointer; padding:4px 8px; border:1px solid var(--line); border-radius:7px; font-size:12px; min-height:30px; }
+.task-menu summary::-webkit-details-marker { display:none; }
+.task-menu-items { position:absolute; right:0; top:34px; z-index:15; width:170px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:5px; box-shadow:0 8px 24px #0002; }
+.task-action { display:block; width:100%; background:none; border:0; border-radius:6px; text-align:left; padding:9px; cursor:pointer; font-size:13px; }
+.task-action:hover { background:var(--bg); }
+.danger-text { color:var(--danger); }
+.entry-dialog { color:var(--ink); background:var(--card); width:min(600px, calc(100% - 24px)); border:1px solid var(--line); border-radius:16px; padding:22px; max-height:90dvh; overflow:auto; }
+.entry-dialog::backdrop { background:rgb(0 0 0 / .45); }
+.entry-dialog h2 { margin:0; font-size:21px; }
+.entry-dialog textarea, .entry-dialog select, .entry-dialog input { width:100%; min-width:0; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:9px; padding:10px; font:inherit; }
+.entry-dialog textarea { resize:vertical; }
+.task-fields { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+.task-fields p { grid-column:1/-1; margin:0; }
+@media (max-width:480px) { .task-fields { grid-template-columns:1fr; } .task-row { gap:7px; padding-left:calc(var(--depth, 0) * 9px); } .task-menu-items { width:155px; } .quick-add .hint { width:100%; } }

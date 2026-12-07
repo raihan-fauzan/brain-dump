@@ -14,6 +14,7 @@ import {
   taskStats,
   setTaskState,
   referenceNotes,
+  buildDirectDocument, isDirectEntry, updateTask, addSubtask, archiveTask, removeTask,
 } from "./note.js";
 import * as store from "./store.js";
 import { renderDocument, renderTaskRow, escapeHtml, highlightHtml } from "./render.js";
@@ -319,6 +320,7 @@ function renderNote() {
   dom.noteBody.innerHTML = renderDocument(note.doc, { linkTasks: true, skipTitle: true });
   dom.processBtn.textContent = hasProcessed(note.doc) ? "Re-process" : "Process";
   dom.processBtn.disabled = state.busy;
+  dom.processBtn.hidden = isDirectEntry(note.doc);
   setStatus(dom.noteStatus, "");
   const stats = taskStats(note.doc);
   if (stats.total) {
@@ -331,8 +333,8 @@ function renderNote() {
 }
 
 async function saveNoteDoc(note, doc) {
-  note.doc = doc;
   await store.saveNote({ id: note.id, doc, createdAt: note.createdAt });
+  note.doc = doc;
   await refreshNotes();
 }
 
@@ -418,6 +420,7 @@ dom.processBtn.addEventListener("click", async () => {
     return;
   }
 
+  if (hasProcessed(note.doc) && !confirm("Re-processing replaces the existing extracted tasks and notes, including edits, dates, priorities, subtasks and archived tasks. Your original dump is kept. Continue?")) return;
   state.batch = null;
   state.busy = true;
   dom.processBtn.disabled = true;
@@ -639,7 +642,7 @@ function renderTasks() {
   const titles = titlesFor(state.notes.map((n) => n.id));
 
   for (const note of state.notes) {
-    const tasks = extractTasks(note.doc).filter((t) => !t.done);
+    const tasks = extractTasks(note.doc).filter((t) => !t.done && !t.archived && !t.readOnly);
     if (!tasks.length) continue;
     groups += 1;
     todo += tasks.filter((t) => !t.later).length;
@@ -655,6 +658,7 @@ function renderTasks() {
     for (const task of tasks) {
       const holder = document.createElement("div");
       holder.innerHTML = renderTaskRow({
+        ...task,
         noteId: note.id,
         lineIndex: task.lineIndex,
         text: task.text,
@@ -677,7 +681,7 @@ function renderTasks() {
   let done = 0;
 
   for (const note of state.notes) {
-    const tasks = extractTasks(note.doc).filter((t) => t.done);
+    const tasks = extractTasks(note.doc).filter((t) => t.done && !t.archived && !t.readOnly);
     if (!tasks.length) continue;
     done += tasks.length;
 
@@ -690,6 +694,7 @@ function renderTasks() {
     for (const task of tasks) {
       const holder = document.createElement("div");
       holder.innerHTML = renderTaskRow({
+        ...task,
         noteId: note.id,
         lineIndex: task.lineIndex,
         text: task.text,
@@ -702,15 +707,145 @@ function renderTasks() {
     dom.tasksDone.appendChild(group);
   }
 
+  const archiveContainer = el("tasks-archived");
+  archiveContainer.innerHTML = "";
+  let archived = 0;
+  for (const note of state.notes) {
+    const tasks = extractTasks(note.doc).filter((t) => t.archived && !t.readOnly);
+    if (!tasks.length) continue;
+    archived += tasks.length;
+    const group = document.createElement("section");
+    group.className = "group";
+    const heading = document.createElement("h3");
+    heading.textContent = titles.get(note.id);
+    group.appendChild(heading);
+    for (const task of tasks) {
+      const holder = document.createElement("div");
+      holder.innerHTML = renderTaskRow({ ...task, noteId: note.id, showLater: false });
+      group.appendChild(holder.firstElementChild);
+    }
+    archiveContainer.appendChild(group);
+  }
+  el("archive-wrap").hidden = archived === 0;
+  el("archive-count").textContent = String(archived);
   dom.doneCount.textContent = String(done);
   dom.doneWrap.hidden = done === 0;
   dom.tasksEmpty.textContent = done
     ? "Nothing open right now."
-    : "No open tasks. Process a note to extract some.";
+    : "No open tasks. Add a task directly or process a dump.";
 }
 
 wireTaskContainer(dom.tasksGroups, renderTasks);
 wireTaskContainer(dom.tasksDone, renderTasks);
+
+
+// ---------- direct entry and task planning ----------
+let editor = null;
+let taskMutationBusy = false;
+const entryDialog = el("entry-dialog");
+const entryForm = el("entry-form");
+function openEditor(kind, note = null, task = null, mode = "add") {
+  if (editor || !dom.modal.hidden || state.busy || state.batch) return;
+  editor = { kind, noteId: note?.id, line: task?.lineIndex, mode, snapshot: note?.doc };
+  entryForm.reset();
+  el("entry-error").hidden = true;
+  const title = mode === "edit" ? "Edit task" : mode === "subtask" ? "Add subtask" : kind === "note" ? "Add note" : "Add task";
+  el("entry-title").textContent = title;
+  el("entry-save").textContent = mode === "edit" ? "Save changes" : kind === "note" ? "Save note" : "Save task";
+  el("entry-text-label").textContent = kind === "note" ? "Note" : "Task title";
+  el("entry-task-fields").hidden = kind === "note";
+  el("entry-context").textContent = mode === "subtask" ? "Under: " + task.text : "Saved on this device. No AI processing needed.";
+  el("entry-text").value = mode === "edit" ? task.text : "";
+  if (mode === "edit") {
+    el("entry-priority").value = task.priority || (task.later ? "Later" : "");
+    el("entry-deadline").value = task.deadline || "";
+    el("entry-workday").value = task.workday || "";
+  }
+  entryDialog.showModal();
+  el("entry-text").focus();
+}
+entryDialog.addEventListener("close", () => { editor = null; });
+el("entry-cancel").addEventListener("click", () => { if (!taskMutationBusy) entryDialog.close(); });
+entryDialog.addEventListener("cancel", (event) => { if (taskMutationBusy) event.preventDefault(); });
+entryForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editor || taskMutationBusy) return;
+  const text = el("entry-text").value.trim();
+  if (!text) { el("entry-text").focus(); return; }
+  taskMutationBusy = true;
+  el("entry-save").disabled = true;
+  try {
+    const task = { text, priority: el("entry-priority").value, deadline: el("entry-deadline").value, workday: el("entry-workday").value };
+    if (editor.mode === "edit" || editor.mode === "subtask") {
+      const note = getNote(editor.noteId);
+      if (!note || note.doc !== editor.snapshot) throw new Error("This entry changed. Cancel and reopen the editor to avoid overwriting changes.");
+      const doc = editor.mode === "edit" ? updateTask(note.doc, editor.line, task) : addSubtask(note.doc, editor.line, task);
+      await saveNoteDoc(note, doc);
+    } else {
+      const id = uniqueNoteId(new Set(state.notes.map((n) => n.id)));
+      const doc = buildDirectDocument(id, editor.kind, editor.kind === "note" ? text : task);
+      await store.saveNote({ id, doc });
+      await refreshNotes();
+    }
+    const destination = editor.kind === "note" ? "#/notes" : "#/tasks";
+    const wasNew = editor.mode === "add";
+    entryDialog.close();
+    rerenderVisible();
+    if (wasNew) {
+      if (destination === "#/notes") {
+        state.notesMode = "notes"; state.search = ""; state.range = "all";
+        dom.notesSearch.value = ""; dom.notesRange.value = "all"; dom.customRange.hidden = true;
+        dom.modeNotes.setAttribute("aria-pressed", "true"); dom.modeRaw.setAttribute("aria-pressed", "false");
+      }
+      navigate(destination);
+    }
+    toast("Saved");
+  } catch (err) {
+    el("entry-error").textContent = "Save failed: " + err.message;
+    el("entry-error").hidden = false;
+  } finally {
+    taskMutationBusy = false;
+    el("entry-save").disabled = false;
+  }
+});
+
+document.addEventListener("click", async (event) => {
+  const add = event.target.closest("button[data-add]");
+  if (add) { openEditor(add.dataset.add); return; }
+  const button = event.target.closest("button[data-task-action]");
+  if (!button || taskMutationBusy) return;
+  button.closest("details")?.removeAttribute("open");
+  const note = getNote(button.dataset.note || state.currentId);
+  if (!note) return;
+  const line = Number(button.dataset.line);
+  const tasks = extractTasks(note.doc);
+  const task = tasks.find((t) => t.lineIndex === line);
+  if (!task) return;
+  const action = button.dataset.taskAction;
+  if (action === "edit" || action === "subtask") { openEditor("task", note, task, action); return; }
+  const parent = tasks.find((t) => t.lineIndex === task.parentLineIndex);
+  if (action === "restore" && parent?.archived) { toast("Restore the archived parent first."); return; }
+  if (action === "delete" && !confirm('Delete "' + task.text + '" and any subtasks? The original dump is kept.')) return;
+  taskMutationBusy = true;
+  try {
+    const before = note.doc;
+    const doc = action === "delete" ? removeTask(before, line) : archiveTask(before, line, action !== "restore");
+    await saveNoteDoc(note, doc);
+    rerenderVisible();
+    toast(action === "delete" ? "Task deleted" : action === "restore" ? "Task restored" : "Task archived", {
+      ms: 6000,
+      action: { label: "Undo", run: async () => {
+        try {
+          const fresh = getNote(note.id);
+          if (!fresh || fresh.doc !== doc) { toast("Could not undo — this entry changed."); return; }
+          await saveNoteDoc(fresh, before);
+          rerenderVisible();
+        } catch (err) { toast("Undo failed: " + err.message, 4000); }
+      } }
+    });
+  } catch (err) { toast("Task update failed: " + err.message, 4000); }
+  finally { taskMutationBusy = false; }
+});
 
 // ---------- notes view (reference notes + raw dumps) ----------
 
@@ -727,7 +862,7 @@ function gatherEntries() {
     if (!inWindow(note.createdAt || 0, bounds)) continue;
 
     const texts =
-      state.notesMode === "raw" ? [rawDump(note.doc)] : referenceNotes(note.doc);
+      state.notesMode === "raw" ? (isDirectEntry(note.doc) ? [] : [rawDump(note.doc)]) : referenceNotes(note.doc);
     const items = texts.filter((t) => t && matchesQuery(t, tokens));
     if (items.length) groups.push({ note, items });
   }
@@ -744,7 +879,7 @@ function renderNotesView() {
   dom.notesGroups.innerHTML = "";
   dom.notesViewEmpty.hidden = total > 0;
   dom.notesMeta.textContent = total
-    ? `${total} ${noun}${total === 1 ? "" : "s"} in ${groups.length} dump${groups.length === 1 ? "" : "s"}`
+    ? `${total} ${noun}${total === 1 ? "" : "s"} in ${groups.length} entr${groups.length === 1 ? "y" : "ies"}`
     : "";
 
   for (const { note, items } of groups) {
@@ -757,7 +892,7 @@ function renderNotesView() {
     const open = document.createElement("button");
     open.type = "button";
     open.dataset.id = note.id;
-    open.textContent = "Open dump";
+    open.textContent = isDirectEntry(note.doc) ? "Open entry" : "Open dump";
     header.append(title, open);
     section.appendChild(header);
 

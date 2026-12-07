@@ -35,6 +35,8 @@
       </div>
     </div>
 
+    <div class="quick-add"><button type="button" class="ghost" data-add="task">+ Add task</button><button type="button" class="ghost" data-add="note">+ Add note</button><span class="hint">No AI processing needed</span></div>
+
     <div class="list-head">
       <h2>Recent</h2>
       <div class="list-head-actions">
@@ -62,7 +64,7 @@
 
   <!-- NOTES + RAW DUMPS -->
   <section class="view" id="view-notes" hidden>
-    <h1>Notes</h1>
+    <div class="view-heading"><h1>Notes</h1><button type="button" class="primary" data-add="note">+ Add note</button></div>
 
     <div class="filters">
       <input type="search" id="notes-search" placeholder="Search notes and dumps…" autocomplete="off" aria-label="Search">
@@ -93,15 +95,16 @@
 
   <!-- TASKS -->
   <section class="view" id="view-tasks" hidden>
-    <h1>Open tasks</h1>
+    <div class="view-heading"><h1>Tasks</h1><button type="button" class="primary" data-add="task">+ Add task</button></div>
     <p class="muted small" id="tasks-meta"></p>
-    <p class="empty" id="tasks-empty" hidden>No open tasks. Process a note to extract some.</p>
+    <p class="empty" id="tasks-empty" hidden>No open tasks. Add a task directly or process a dump.</p>
     <div id="tasks-groups"></div>
     <details class="done-wrap" id="done-wrap" hidden>
       <summary>Done <span class="count" id="done-count">0</span></summary>
       <p class="muted small">Uncheck anything to put it back on the list.</p>
       <div id="tasks-done"></div>
     </details>
+    <details class="done-wrap" id="archive-wrap" hidden><summary>Archived <span class="count" id="archive-count">0</span></summary><p class="muted small">Archived tasks stay in your Markdown. Restore a parent to restore its subtasks.</p><div id="tasks-archived"></div></details>
   </section>
 
   <!-- SETTINGS -->
@@ -185,6 +188,23 @@
   </div>
 </div>
 
+<!-- Direct creation and task editing work entirely offline. -->
+<dialog id="entry-dialog" class="entry-dialog" aria-labelledby="entry-title">
+  <form id="entry-form">
+    <h2 id="entry-title">Add task</h2>
+    <p id="entry-context" class="muted small"></p>
+    <label for="entry-text" id="entry-text-label">Task title</label>
+    <textarea id="entry-text" rows="3" required maxlength="10000"></textarea>
+    <div id="entry-task-fields" class="task-fields">
+      <div><label for="entry-priority">Priority</label><select id="entry-priority"><option value="">No priority</option><option>P0</option><option>P1</option><option>P2</option><option>Later</option></select></div>
+      <div><label for="entry-deadline">Deadline</label><input type="date" id="entry-deadline"></div>
+      <div><label for="entry-workday">Working day</label><input type="date" id="entry-workday"></div>
+      <p class="hint">Working day is when you plan to work on this task; deadline is when it is due. Subtasks are completed independently.</p>
+    </div>
+    <p id="entry-error" class="status err" role="alert" hidden></p>
+    <div class="modal-actions"><button type="button" class="ghost" id="entry-cancel">Cancel</button><button type="submit" class="primary" id="entry-save">Save task</button></div>
+  </form>
+</dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

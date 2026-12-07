@@ -1,7 +1,7 @@
 // Tiny renderer for our own Markdown subset. Everything is escaped; no HTML
 // from notes is ever trusted or injected.
 
-import { parseTaskLine, PROCESSED_MARKER } from "./note.js";
+import { parseTaskLine, extractTasks, PROCESSED_MARKER } from "./note.js";
 
 export function escapeHtml(s) {
   return String(s)
@@ -40,6 +40,7 @@ export function highlightHtml(text, tokens = []) {
  */
 export function renderDocument(doc, opts = {}) {
   const lines = doc.split("\n");
+  const tasks = new Map(extractTasks(doc).map((t) => [t.lineIndex, t]));
   const out = [];
   let listOpen = false;
   let paragraph = [];
@@ -68,6 +69,7 @@ export function renderDocument(doc, opts = {}) {
       return;
     }
 
+    if (/^<!-- brain-dump:direct:(task|note) -->$/.test(line)) return;
     const trimmed = line.trim();
 
     if (trimmed === "") {
@@ -109,21 +111,7 @@ export function renderDocument(doc, opts = {}) {
         out.push("<ul>");
         listOpen = true;
       }
-      const attrs = opts.linkTasks ? `data-line="${index}"` : "disabled";
-      const laterBtn = opts.linkTasks
-        ? `<button type="button" class="later-btn" data-line="${index}" aria-pressed="${
-            task.later ? "true" : "false"
-          }" title="${task.later ? "Move back to todo" : "Move to maybe later"}">${
-            task.later ? "To do" : "Later"
-          }</button>`
-        : "";
-      out.push(
-        `<li class="task-row${task.done ? " checked" : ""}${task.later ? " later" : ""}">` +
-          checkbox(task.done, attrs) +
-          `<span class="task-text">${escapeHtml(task.text)}</span>` +
-          laterBtn +
-          "</li>",
-      );
+      out.push(renderTaskRow({ ...tasks.get(index), lineIndex: index, tag: "li", interactive: Boolean(opts.linkTasks) && !tasks.get(index).readOnly }));
       return;
     }
 
@@ -146,16 +134,26 @@ export function renderDocument(doc, opts = {}) {
 }
 
 /** A single task row used by the cross-note tasks view. */
-export function renderTaskRow({ noteId, lineIndex, text, done, later, showLater = true }) {
-  return (
-    `<div class="task-row${done ? " checked" : ""}${later ? " later" : ""}">` +
-    `<input type="checkbox"${done ? " checked" : ""} data-note="${escapeHtml(noteId)}" data-line="${lineIndex}">` +
-    `<span class="task-text">${escapeHtml(text)}</span>` +
-    (showLater
-      ? `<button type="button" class="later-btn" data-note="${escapeHtml(noteId)}" data-line="${lineIndex}" aria-pressed="${
-          later ? "true" : "false"
-        }">${later ? "To do" : "Later"}</button>`
-      : "") +
-    "</div>"
-  );
+export function renderTaskRow(task) {
+  const { noteId, lineIndex, text, done, later, archived, priority, deadline, workday,
+    showLater = true, interactive = true, tag = "div", depth = 0, parentText = "" } = task;
+  const attrs = 'data-line="' + lineIndex + '"' + (noteId ? ' data-note="' + escapeHtml(noteId) + '"' : "");
+  const action = (name, label, cls = "") => '<button type="button" class="task-action ' + cls + '" data-task-action="' + name + '" ' + attrs + '>' + label + '</button>';
+  const flag = priority || (later ? "Later" : "");
+  const today = new Date();
+  const localDate = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") + "-" + String(today.getDate()).padStart(2, "0");
+  const metadata = [
+    flag ? '<span class="priority priority-' + flag.toLowerCase() + '">⚑ ' + flag + '</span>' : "",
+    workday ? '<span>Work: <time datetime="' + workday + '">' + workday + '</time></span>' : "",
+    deadline ? '<span class="' + (!done && !archived && deadline < localDate ? "overdue" : "") + '">Due: <time datetime="' + deadline + '">' + deadline + '</time></span>' : "",
+    archived ? '<span>Archived</span>' : ""
+  ].filter(Boolean).join(" ");
+  return '<' + tag + ' class="task-row' + (done ? " checked" : "") + (later ? " later" : "") + (archived ? " archived" : "") + '" style="--depth:' + Math.min(depth, 4) + '">' +
+    '<input type="checkbox"' + (done ? " checked" : "") + ' aria-label="' + escapeHtml((done ? "Reopen " : "Complete ") + text) + '" ' + attrs + (!interactive || archived ? " disabled" : "") + '>' +
+    '<div class="task-content">' + (parentText && noteId ? '<span class="task-parent">↳ ' + escapeHtml(parentText) + '</span>' : "") +
+    '<span class="task-text">' + escapeHtml(text) + '</span>' + (metadata ? '<span class="task-meta">' + metadata + '</span>' : "") + '</div>' +
+    (interactive && showLater && !archived ? '<button type="button" class="later-btn" ' + attrs + ' aria-pressed="' + Boolean(later) + '">' + (later ? "To do" : "Later") + '</button>' : "") +
+    (interactive ? '<details class="task-menu"><summary aria-label="Actions for ' + escapeHtml(text) + '">•••</summary><div class="task-menu-items">' +
+      (archived ? action("restore", "Restore subtree") : action("edit", "Edit task") + action("subtask", "Add subtask") + action("archive", "Archive subtree")) +
+      action("delete", "Delete subtree", "danger-text") + '</div></details>' : "") + '</' + tag + '>';
 }

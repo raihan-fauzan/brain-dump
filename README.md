@@ -36,13 +36,13 @@ The script prints a Network URL you can open on your tablet over Wi-Fi.
 2. **Process.** Open a note and press **Process**. You get a preview you can edit,
    then **Accept** to append it below your original dump. **Process N dumps** on
    the home screen does the same for a backlog, one preview at a time.
-3. **Tasks.** Toggle checkboxes in a note, or use the **Tasks** view for a flat
+3. **Tasks.** Use **+ Add task** to create a task without AI. Open a task’s **•••** menu to **Edit task**, **Add subtask**, **Archive subtree**, or **Delete subtree**. Editing lets you set **P0 / P1 / P2 / Later**, a **Deadline**, and a **Working day** (the date you plan to work on it, separate from its due date). Archive and delete include nested subtasks and offer Undo; archived items can be restored from the **Archived** bucket. Subtasks complete independently, so completing a parent does not complete its children. Toggle checkboxes in a note, or use the **Tasks** view for a flat
    list of everything still open across all notes. The small **Later** button on a
    task marks it maybe-later (`- [/]`); it drops out of the open count but stays
    visible in Tasks. Completing a task offers **Undo** in the toast, and completed
    tasks collect in the collapsed **Done (N)** bucket below the list — uncheck one
    there to put it back.
-4. **Notes.** The **Notes** view browses everything that *isn't* a task: the
+4. **Notes.** Use **+ Add note** on Home or Notes to save reference material directly, without an API key or processing. The **Notes** view browses everything that *isn't* a task: the
    extracted reference notes, or the raw dumps themselves. Search
    (case/accent-insensitive, highlights matches) and filter by date — all time,
    today, 7 days, 30 days, this month, or a custom range.
@@ -78,7 +78,7 @@ can't invent structure the model never produced.
 
 ## File format
 
-One Markdown file per note. Toggling a checkbox rewrites that one line.
+One Markdown file per note. Toggling a checkbox rewrites that one line. Raw checklists in the original dump are read-only; process the dump to manage extracted tasks without changing your original text.
 
 ```markdown
 # 22 Nov 2026 · 11:12
@@ -97,19 +97,44 @@ book dentist friday
 ```
 
 - Everything above `<!-- brain-dump:processed -->` is your dump, untouched forever.
-- Everything below is LLM output. **Re-process** replaces only that part, so you
-  can iterate without losing the original.
+- Everything below contains extracted output or directly created tasks/notes. **Re-process** replaces only that part, so you
+  can iterate without losing the original. The app warns first because re-processing replaces task edits, dates, priorities, subtasks, and archive states. Direct entries cannot be re-processed.
 - `- [ ]` todo, `- [x]` done, `- [/]` maybe-later. A completed task stays in the
   file as `- [x]`; the Done bucket in the app is just another view of it.
 
 Notes are stored in IndexedDB, but the note *is* this Markdown string — exports are
 byte-identical to what the app reads.
 
+
+### Task planning format
+
+Task hierarchy uses two spaces per level. Optional dates, priority and archive state
+live in trailing Markdown comments, so export/import retains everything:
+
+```markdown
+- [ ] Prepare launch <!-- task:{"priority":"P1","deadline":"2026-12-10","workday":"2026-12-08"} -->
+  - [ ] Gather sources
+  - [ ] Write draft
+- [ ] Archived item <!-- task:{"archived":true} -->
+```
+
+**Later** uses the existing `- [/]` state and is excluded from the open count.
+Archived tasks are excluded from open and done buckets but remain in the file.
+Direct entries carry a `<!-- brain-dump:direct:task -->` or
+`<!-- brain-dump:direct:note -->` marker and standard Tasks/Notes sections;
+they never enter the brain-dump processing queue. No database migration is needed.
+
+The built-in extraction prompt detects existing parent/step relationships and the
+normalizer preserves nesting. Custom prompts are not overwritten: add the same
+nesting instructions yourself, or choose **Use default** in Settings.
+
 ## Tests
 
 ```bash
-npm test          # 77 unit tests (format, checklist, search, prompt output, zip, import)
-npm run test:e2e  # 99 browser checks (needs: npm i -D playwright)
+npm test                  # 94 unit tests
+npm install               # install DOM/IndexedDB test helpers
+npm run test:integration   # 19 app event-handler + persistence checks (emulated DOM)
+npm run test:e2e           # browser smoke checks (needs: npm i -D playwright)
 ```
 
 The e2e test mocks the LLM endpoint, so it needs no API key. It covers capture,

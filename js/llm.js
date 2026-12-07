@@ -14,13 +14,16 @@ Rules:
 
 ## Tasks
 - [ ] first task
+  - [ ] a subtask belonging to the first task
 - [ ] second task
 
 ## Notes
 - a reference note
 - another reference note
 
-- Every task line must start with "- [ ] ". Nothing else belongs in the Tasks section.
+- Detect parent tasks and subtasks: when the dump describes steps belonging to a larger action, nest those steps under that parent using two spaces per level. Do not invent a parent or steps, and do not duplicate subtasks as top-level tasks. Independent actions stay top-level.
+- Every task line must start with "- [ ] " after any indentation. Nothing else belongs in the Tasks section.
+- Preserve explicitly stated priority (P0, P1, P2, Later), deadline and scheduled working day using a trailing comment, for example: <!-- task:{"priority":"P1","deadline":"2026-12-10","workday":"2026-12-08"} -->. Use YYYY-MM-DD dates only when unambiguous; keep ambiguous or relative dates in the task wording. Omit unknown attributes. Never guess dates or priority.
 - If there are no tasks, still output the "## Tasks" heading with nothing under it.
 - Never use "- [x]".
 - Keep the language the dump was written in.
@@ -76,13 +79,19 @@ export function normalizeOutput(text) {
     if (current) sections[current].push(line);
   }
 
+  const indents = [];
   const tasks = sections.tasks
-    .map((l) => l.trim())
-    .filter(Boolean)
+    .map((l) => l.replace(/\t/g, "  "))
+    .filter((l) => l.trim())
     .map((l) => {
+      const indent = l.length - l.trimStart().length;
+      while (indents.length && indents.at(-1) >= indent) indents.pop();
+      const depth = indents.length;
+      indents.push(indent);
+      l = l.trim();
       const m = /^[-*]\s*\[[ xX/]?\]\s*(.+)$/.exec(l) || /^[-*]\s*(.+)$/.exec(l);
       const text = (m ? m[1] : l).trim();
-      return text ? `- [ ] ${text}` : null;
+      return text ? `${"  ".repeat(depth)}- [ ] ${text}` : null;
     })
     .filter(Boolean);
 

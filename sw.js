@@ -4,7 +4,7 @@
 // Strategy: network-first with cache fallback. Online you always get the latest
 // files (no manual cache-busting); offline you get the last cached copy.
 
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `brain-dump-${VERSION}`;
 
 const SHELL = [

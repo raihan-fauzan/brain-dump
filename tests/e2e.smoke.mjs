@@ -325,6 +325,7 @@ check(
 check("second note has one divider", (await page.locator("#note-body hr.processed-divider").count()) === 1);
 check("button becomes Re-process", (await page.locator("#process-btn").textContent()) === "Re-process");
 
+page.once("dialog", dialog => dialog.accept());
 await page.click("#process-btn");
 await page.waitForSelector("#preview-modal:not([hidden])", { timeout: 10000 });
 await page.click("#preview-accept");

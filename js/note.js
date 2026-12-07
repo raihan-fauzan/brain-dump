@@ -96,6 +96,7 @@ export function setProcessed(doc, output) {
 
 /** The raw dump text only — what gets sent to the LLM. */
 export function rawDump(doc) {
+  if (isDirectEntry(doc)) return "";
   const head = splitDocument(doc).head;
   const lines = head.split("\n");
   // drop the leading "# Title" heading and following blank line
@@ -116,26 +117,41 @@ export function parseTaskLine(line) {
   const m = TASK_RE.exec(line);
   if (!m) return null;
   const mark = m[2].toLowerCase();
+  const { text, metadata } = taskMetadata(m[3]);
   return {
     indent: m[1].length,
     done: mark === "x",
-    later: mark === "/",
-    text: m[3],
+    later: mark === "/" || (mark !== "x" && metadata.priority === "Later"),
+    text,
+    ...metadata,
   };
 }
 
 /** All tasks in a document, with their line index for in-place toggling. */
 export function extractTasks(doc) {
   const out = [];
+  const parents = [];
+  const markerLine = doc.split("\n").findIndex((line) => line === PROCESSED_MARKER);
+  const hasTitle = doc.startsWith("# ");
   doc.split("\n").forEach((line, i) => {
     const t = parseTaskLine(line);
-    if (t) out.push({ lineIndex: i, ...t });
+    if (!t) {
+      if (line.trim() && !/^\s/.test(line)) parents.length = 0;
+      return;
+    }
+    while (parents.length && parents.at(-1).indent >= t.indent) parents.pop();
+    const parent = parents.at(-1);
+    const task = { lineIndex: i, ...t, readOnly: hasTitle && (markerLine === -1 || i < markerLine), depth: parents.length,
+      parentLineIndex: parent?.lineIndex ?? null, parentText: parent?.text ?? "",
+      archived: Boolean(t.archived || parent?.archived) };
+    out.push(task);
+    parents.push(task);
   });
   return out;
 }
 
 export function taskStats(doc) {
-  const tasks = extractTasks(doc);
+  const tasks = extractTasks(doc).filter((t) => !t.archived && !t.readOnly);
   const done = tasks.filter((t) => t.done).length;
   const later = tasks.filter((t) => t.later && !t.done).length;
   const todo = tasks.length - done - later;
@@ -149,7 +165,9 @@ export function setTaskState(doc, lineIndex, state) {
   const t = parseTaskLine(lines[lineIndex] ?? "");
   if (!t) return doc;
   const mark = state === "done" ? "x" : state === "later" ? "/" : " ";
-  lines[lineIndex] = `${" ".repeat(t.indent)}- [${mark}] ${t.text}`;
+  if (t.priority === "Later" && state !== "later") delete t.priority;
+  if (state === "later" && t.priority) t.priority = "Later";
+  lines[lineIndex] = formatTaskLine({ ...t, done: mark === "x", later: mark === "/" });
   return lines.join("\n");
 }
 
@@ -196,7 +214,7 @@ export function stripProcessed(doc) {
 // ---------- summary for list rows ----------
 
 export function noteSummary(doc, maxLen = 140) {
-  const raw = rawDump(doc).replace(/\s+/g, " ").trim();
+  const raw = (rawDump(doc) || referenceNotes(doc).join(" ") || extractTasks(doc).map((t) => t.text).join(" ")).replace(/\s+/g, " ").trim();
   if (!raw) return "(empty)";
   return raw.length > maxLen ? `${raw.slice(0, maxLen - 1)}…` : raw;
 }
@@ -205,4 +223,106 @@ export function noteSummary(doc, maxLen = 140) {
 export function documentTitle(doc) {
   const first = doc.split("\n", 1)[0] ?? "";
   return first.startsWith("# ") ? first.slice(2).trim() : "Untitled";
+}
+
+// Task attributes remain inside Markdown, so ZIP export/import needs no sidecar.
+export const PRIORITIES = ["P0", "P1", "P2", "Later"];
+const META_RE = /\s*<!-- task:(.*?) -->$/;
+function taskMetadata(text) {
+  const match = META_RE.exec(text);
+  if (!match) return { text, metadata: {} };
+  try {
+    const value = JSON.parse(match[1]);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return { text, metadata: {} };
+    const metadata = {};
+    if (PRIORITIES.includes(value.priority)) metadata.priority = value.priority;
+    if (validTaskDate(value.deadline)) metadata.deadline = value.deadline;
+    if (validTaskDate(value.workday)) metadata.workday = value.workday;
+    if (value.archived === true) metadata.archived = true;
+    return { text: text.slice(0, match.index), metadata };
+  } catch { return { text, metadata: {} }; }
+}
+
+export function validTaskDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+export function formatTaskLine(task) {
+  const metadata = {};
+  if (PRIORITIES.includes(task.priority)) metadata.priority = task.priority;
+  for (const key of ["deadline", "workday"]) {
+    if (task[key] && !validTaskDate(task[key])) throw new Error("Enter a valid " + key + " date.");
+    if (task[key]) metadata[key] = task[key];
+  }
+  if (task.archived) metadata.archived = true;
+  if (task.priority && !PRIORITIES.includes(task.priority)) throw new Error("Choose P0, P1, P2 or Later.");
+  const text = String(task.text ?? "").replace(/[\r\n]+/g, " ").trim();
+  if (!text) throw new Error("Task title is required.");
+  // Reserve our trailing comment syntax; user input must not inject metadata.
+  const safe = text.replace(/<!--/g, "‹!--");
+  const suffix = Object.keys(metadata).length ? " <!-- task:" + JSON.stringify(metadata) + " -->" : "";
+  return " ".repeat(task.indent || 0) + "- [" + (task.done ? "x" : task.later || task.priority === "Later" ? "/" : " ") + "] " + safe + suffix;
+}
+
+export function updateTask(doc, lineIndex, patch) {
+  const lines = doc.split("\n");
+  const task = parseTaskLine(lines[lineIndex] || "");
+  if (!task || extractTasks(doc).find((t) => t.lineIndex === lineIndex)?.readOnly) return doc;
+  const next = { ...task, ...patch, indent: task.indent };
+  if (Object.hasOwn(patch, "priority")) next.later = patch.priority === "Later";
+  lines[lineIndex] = formatTaskLine(next);
+  return lines.join("\n");
+}
+
+/** Contiguous indented descendants belong to the parent; adjacent peers do not. */
+function taskRange(doc, lineIndex) {
+  const lines = doc.split("\n");
+  const task = parseTaskLine(lines[lineIndex] || "");
+  if (!task || extractTasks(doc).find((t) => t.lineIndex === lineIndex)?.readOnly) return null;
+  let end = lineIndex + 1;
+  while (end < lines.length) {
+    let next = end;
+    while (next < lines.length && !lines[next].trim()) next++;
+    const child = parseTaskLine(lines[next] || "");
+    if (!child || child.indent <= task.indent) break;
+    end = next + 1;
+  }
+  return { lines, task, end };
+}
+
+export function addSubtask(doc, lineIndex, task) {
+  const range = taskRange(doc, lineIndex);
+  if (!range) return doc;
+  range.lines.splice(range.end, 0, formatTaskLine({ ...task, indent: range.task.indent + 2, archived: Boolean(range.task.archived) }));
+  return range.lines.join("\n");
+}
+
+export function removeTask(doc, lineIndex) {
+  const range = taskRange(doc, lineIndex);
+  if (!range) return doc;
+  range.lines.splice(lineIndex, range.end - lineIndex);
+  return range.lines.join("\n");
+}
+
+export function archiveTask(doc, lineIndex, archived = true) {
+  const range = taskRange(doc, lineIndex);
+  if (!range) return doc;
+  for (let i = lineIndex; i < range.end; i++) {
+    const child = parseTaskLine(range.lines[i]);
+    if (child) range.lines[i] = formatTaskLine({ ...child, archived });
+  }
+  return range.lines.join("\n");
+}
+
+export function isDirectEntry(doc) {
+  return /^<!-- brain-dump:direct:(task|note) -->$/m.test(splitDocument(doc).head);
+}
+
+export function buildDirectDocument(id, kind, content) {
+  if (!["task", "note"].includes(kind)) throw new Error("Unknown entry type.");
+  const body = kind === "task" ? formatTaskLine(content) : String(content).trim().split("\n").map((line) => "- " + line).join("\n");
+  return setProcessed("# " + noteTitle(id) + "\n\n<!-- brain-dump:direct:" + kind + " -->\n",
+    "## Tasks\n" + (kind === "task" ? body + "\n" : "") + "\n## Notes\n" + (kind === "note" ? body + "\n" : ""));
 }
